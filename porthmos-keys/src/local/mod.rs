@@ -133,6 +133,10 @@ fn make_directory(directory: &Path) -> io::Result<()> {
 }
 
 pub fn save(directory: &Path, name: &str, key: &GeneratedKey) -> Result<PathBuf, SaveError> {
+    save_pair(directory, name, &key.private_openssh, &key.public_line)
+}
+
+pub fn save_pair(directory: &Path, name: &str, private_text: &str, public_line: &str) -> Result<PathBuf, SaveError> {
     if let Some(problem) = name_problem(name) {
         return Err(SaveError::Name(problem));
     }
@@ -145,10 +149,10 @@ pub fn save(directory: &Path, name: &str, key: &GeneratedKey) -> Result<PathBuf,
         }
     }
     let mut private = create_private(&private_path).map_err(|err| exists_or(err, &private_path))?;
-    let written = private.write_all(key.private_openssh.as_bytes()).and_then(|()| private.sync_all());
+    let written = private.write_all(private_text.as_bytes()).and_then(|()| private.sync_all());
     let public = written.and_then(|()| {
         let mut public = create_public(&public_path)?;
-        public.write_all(key.public_line.as_bytes())?;
+        public.write_all(public_line.as_bytes())?;
         public.write_all(b"\n")
     });
     if let Err(err) = public {
