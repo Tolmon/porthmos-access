@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use porthmos_ssh::{
-    open_shell_stream,
+    open_command_stream, open_shell_stream,
     testing::{Options, SshServer},
 };
 use porthmos_vfs::ShellSize;
@@ -104,4 +104,18 @@ async fn a_burst_of_resizes_leaves_the_server_at_the_last_size() {
     }
 
     wait_for(|| server.last_window_size() == Some((140, 25 + 59 % 7))).await;
+}
+
+#[tokio::test]
+async fn a_command_channel_asks_for_a_pty_and_runs_the_command() {
+    let server = SshServer::start(Options::default()).await;
+    let session = server.session().await;
+    let mut stream = open_command_stream(&session, "printf 'ran-%s' ok; exit 4", TERM, SIZE).await.unwrap();
+
+    read_until(&mut stream.reader, "ran-ok").await;
+
+    let pty = server.last_pty_request().expect("a pty was asked for");
+    assert_eq!((pty.term.as_str(), pty.columns, pty.rows), (TERM, 80, 24));
+    let status = timeout(Duration::from_secs(5), stream.exit).await.expect("the exit status must arrive");
+    assert_eq!(status.unwrap(), Some(4));
 }

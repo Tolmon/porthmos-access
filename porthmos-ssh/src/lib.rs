@@ -22,7 +22,7 @@ pub use exec::{ExecChannel, ExecInput, Output, exec, open_exec};
 pub use forward::SshForwarder;
 pub use quote::shell_quote;
 pub use runner::SshRunner;
-pub use shell_channel::{ShellChannel, ShellInput, ShellSize, open_shell, open_shell_stream};
+pub use shell_channel::{ShellChannel, ShellInput, ShellSize, open_command_stream, open_shell, open_shell_stream};
 
 pub const PROXY_FIELD: porthmos_vfs::OptionField = porthmos_vfs::OptionField {
     key: "proxy",

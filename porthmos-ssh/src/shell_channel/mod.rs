@@ -102,7 +102,7 @@ struct Parts {
 pub async fn open_shell(
     session: &Session, term: &str, size: ShellSize, env: &[(&str, &str)],
 ) -> Result<ShellChannel, ProtocolError> {
-    let Parts { input, output, done } = open_parts(session, term, size, env).await?;
+    let Parts { input, output, done } = open_parts(session, term, size, env, None).await?;
     Ok(ShellChannel { input, output, done: Some(done), finished: false })
 }
 
@@ -110,7 +110,17 @@ pub async fn open_shell_stream(
     session: &Session, term: &str, size: VfsShellSize, env: &[(&str, &str)],
 ) -> Result<ShellStream, ProtocolError> {
     let size = ShellSize { columns: size.columns, rows: size.rows };
-    let Parts { input, output, done } = open_parts(session, term, size, env).await?;
+    Ok(streamed(open_parts(session, term, size, env, None).await?, size))
+}
+
+pub async fn open_command_stream(
+    session: &Session, command: &str, term: &str, size: VfsShellSize,
+) -> Result<ShellStream, ProtocolError> {
+    let size = ShellSize { columns: size.columns, rows: size.rows };
+    Ok(streamed(open_parts(session, term, size, &[], Some(command)).await?, size))
+}
+
+fn streamed(Parts { input, output, done }: Parts, size: ShellSize) -> ShellStream {
     let input = Arc::new(input);
     let (written, mut incoming) = tokio::io::duplex(OUTPUT_BUFFER);
     let writing = input.clone();
@@ -137,18 +147,18 @@ pub async fn open_shell_stream(
             }
         }
     });
-    Ok(ShellStream {
+    ShellStream {
         reader: Box::new(output),
         writer: Box::new(written),
         resize: Box::new(move |size| {
             let _ = latest.send(ShellSize { columns: size.columns, rows: size.rows });
         }),
         exit,
-    })
+    }
 }
 
 async fn open_parts(
-    session: &Session, term: &str, size: ShellSize, env: &[(&str, &str)],
+    session: &Session, term: &str, size: ShellSize, env: &[(&str, &str)], command: Option<&str>,
 ) -> Result<Parts, ProtocolError> {
     let mut channel = session.handle().channel_open_session().await.map_err(shell_error)?;
     channel
@@ -159,7 +169,10 @@ async fn open_parts(
     for (name, value) in env {
         let _ = channel.set_env(false, *name, *value).await;
     }
-    channel.request_shell(true).await.map_err(shell_error)?;
+    match command {
+        Some(command) => channel.exec(true, command).await.map_err(shell_error)?,
+        None => channel.request_shell(true).await.map_err(shell_error)?,
+    }
     accepted(&mut channel, "shell").await?;
     let (mut read, write) = channel.split();
     let (mut sink, output) = tokio::io::duplex(OUTPUT_BUFFER);
