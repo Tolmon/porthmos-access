@@ -10,7 +10,7 @@ use std::{
 use anyhow::{Result, anyhow};
 use porthmos_vfs::{IncomingConnection, SERVER_INFO_CELLS, clean_server_text};
 use russh::{
-    ChannelOpenFailure, Signer,
+    ChannelOpenFailure, MethodKind, Signer,
     client::{self, AuthResult, Handle},
     keys,
     keys::{
@@ -331,7 +331,7 @@ pub async fn authenticate_non_interactive(
     }
 
     if let Some(password) = password
-        && authenticate_password(handle, username, password).await?
+        && authenticate_password(handle, username, password).await? == PasswordReply::Accepted
     {
         return Ok(true);
     }
@@ -404,12 +404,22 @@ async fn authenticate_with_key_file(
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PasswordReply {
+    Accepted,
+    Wrong,
+    NotTaken,
+}
+
 pub async fn authenticate_password(
     handle: &mut Handle<PorthmosHandler>, username: &str, password: &str,
-) -> Result<bool> {
+) -> Result<PasswordReply> {
     match handle.authenticate_password(username, password).await? {
-        AuthResult::Success => Ok(true),
-        AuthResult::Failure { .. } => Ok(false),
+        AuthResult::Success => Ok(PasswordReply::Accepted),
+        AuthResult::Failure { remaining_methods, .. } if remaining_methods.contains(&MethodKind::Password) => {
+            Ok(PasswordReply::Wrong)
+        }
+        AuthResult::Failure { .. } => Ok(PasswordReply::NotTaken),
     }
 }
 

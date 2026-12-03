@@ -56,17 +56,62 @@ async fn cancelling_the_password_prompt_cancels() {
     assert_eq!((error.kind(), error.to_string().as_str()), (ErrorKind::Cancelled, "Connection cancelled"));
 }
 
-#[tokio::test]
-async fn a_second_wrong_password_is_rejected() {
-    let server = SshServer::start(Options::default()).await;
-    let answers = vec![Some(Answer::Confirmed), Some(Answer::Password("still wrong".to_string()))];
+fn password_retries(asked: &[Question]) -> Vec<bool> {
+    asked
+        .iter()
+        .filter_map(|question| match question {
+            Question::Password { retry, .. } => Some(*retry),
+            _ => None,
+        })
+        .collect()
+}
 
-    let error = connect(&target(server.port, Some("nope")), &mut testing::answers(answers), &server.connect_options())
-        .await
-        .err()
-        .unwrap();
+fn typed(password: &str) -> Option<Answer> {
+    Some(Answer::Password(password.to_string()))
+}
+
+#[tokio::test]
+async fn three_wrong_passwords_are_rejected() {
+    let server = SshServer::start(Options::default()).await;
+    let mut prompter =
+        testing::answers(vec![Some(Answer::Confirmed), typed("one"), typed("two"), typed("three"), typed("four")]);
+
+    let error =
+        connect(&target(server.port, Some("nope")), &mut prompter, &server.connect_options()).await.err().unwrap();
 
     assert_eq!((error.kind(), error.to_string().as_str()), (ErrorKind::AuthRejected, "Authentication failed for box"));
+    assert_eq!(password_retries(&prompter.asked), [false, true, true]);
+}
+
+#[tokio::test]
+async fn a_mistyped_password_can_be_typed_again() {
+    let server = SshServer::start(Options::default()).await;
+    let mut prompter = testing::answers(vec![Some(Answer::Confirmed), typed("typo"), typed(testing::PASSWORD)]);
+
+    connect(&target(server.port, None), &mut prompter, &server.connect_options()).await.unwrap();
+
+    assert_eq!(password_retries(&prompter.asked), [false, true]);
+}
+
+#[tokio::test]
+async fn cancelling_a_retry_cancels() {
+    let server = SshServer::start(Options::default()).await;
+    let mut prompter = testing::answers(vec![Some(Answer::Confirmed), typed("typo"), None]);
+
+    let error = connect(&target(server.port, None), &mut prompter, &server.connect_options()).await.err().unwrap();
+
+    assert_eq!(error.kind(), ErrorKind::Cancelled);
+}
+
+#[tokio::test]
+async fn a_server_that_takes_no_passwords_is_not_asked_again() {
+    let server = SshServer::start(Options { keys_only: true, ..Options::default() }).await;
+    let mut prompter = testing::answers(vec![Some(Answer::Confirmed), typed("one"), typed("two")]);
+
+    let error = connect(&target(server.port, None), &mut prompter, &server.connect_options()).await.err().unwrap();
+
+    assert_eq!(error.kind(), ErrorKind::AuthRejected);
+    assert_eq!(password_retries(&prompter.asked), [false]);
 }
 
 #[tokio::test]

@@ -16,6 +16,7 @@ use russh::{
     Channel, ChannelId, ChannelMsg, ChannelOpenFailure,
     server::{self, Auth, Msg, Server as _, Session as ServerSession},
 };
+use russh::{MethodKind, MethodSet};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     process::Command,
@@ -33,6 +34,7 @@ pub struct Options {
     pub hide_scp: bool,
     pub refuse_exec: bool,
     pub refuse_shell: bool,
+    pub keys_only: bool,
     pub max_sessions: Option<usize>,
     pub forwarding: bool,
     pub replace: &'static [(&'static str, &'static str)],
@@ -156,7 +158,14 @@ impl server::Handler for Handler {
     type Error = russh::Error;
 
     async fn auth_password(&mut self, user: &str, password: &str) -> Result<Auth, Self::Error> {
-        Ok(if user == USER && password == PASSWORD { Auth::Accept } else { Auth::reject() })
+        if user == USER && password == PASSWORD {
+            return Ok(Auth::Accept);
+        }
+        let mut methods = MethodSet::from(&[MethodKind::PublicKey][..]);
+        if !self.options.keys_only {
+            methods.push(MethodKind::Password);
+        }
+        Ok(Auth::Reject { proceed_with_methods: Some(methods), partial_success: false })
     }
 
     async fn channel_open_session(

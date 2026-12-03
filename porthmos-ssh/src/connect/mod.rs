@@ -6,7 +6,7 @@ use russh::client::Handle;
 use tokio::sync::mpsc;
 
 use crate::{
-    client::{self, HostKeyCheck, HostKeyDeclined, HostKeyQuestion, PorthmosHandler, ServerId},
+    client::{self, HostKeyCheck, HostKeyDeclined, HostKeyQuestion, PasswordReply, PorthmosHandler, ServerId},
     discovery::{FALLBACK_USERNAME, identity_path},
     jump::{effective_jump, resolve_chain},
     proxy::{self, Route},
@@ -110,6 +110,8 @@ async fn reach_directly_or_by_proxy(
     }
 }
 
+const PASSWORD_ATTEMPTS: u32 = 3;
+
 async fn open(
     target: &Target, via: Option<Via<'_>>, route: Option<&Route>, local_user: &str, prompter: &mut dyn Prompter,
     options: &ConnectOptions,
@@ -150,22 +152,25 @@ async fn open(
         Err(err) => return Err(ProtocolError::new(ErrorKind::Auth, err)),
     }
 
-    let question = Question::Password {
-        username: target.username.clone(),
-        name: target.name.clone(),
-        secret: porthmos_vfs::PASSWORD_LABEL,
-    };
-    let Some(Answer::Password(password)) = prompter.ask(question).await else {
-        return Err(ProtocolError::new(ErrorKind::Cancelled, anyhow!("Connection cancelled")));
-    };
+    for attempt in 0..PASSWORD_ATTEMPTS {
+        let question = Question::Password {
+            username: target.username.clone(),
+            name: target.name.clone(),
+            secret: porthmos_vfs::PASSWORD_LABEL,
+            retry: attempt > 0,
+        };
+        let Some(Answer::Password(password)) = prompter.ask(question).await else {
+            return Err(ProtocolError::new(ErrorKind::Cancelled, anyhow!("Connection cancelled")));
+        };
 
-    match client::authenticate_password(&mut handle, &target.username, &password).await {
-        Ok(true) => Ok((handle, server)),
-        Ok(false) => {
-            Err(ProtocolError::new(ErrorKind::AuthRejected, anyhow!("Authentication failed for {}", target.name)))
+        match client::authenticate_password(&mut handle, &target.username, &password).await {
+            Ok(PasswordReply::Accepted) => return Ok((handle, server)),
+            Ok(PasswordReply::Wrong) => {}
+            Ok(PasswordReply::NotTaken) => break,
+            Err(err) => return Err(ProtocolError::new(ErrorKind::Auth, err)),
         }
-        Err(err) => Err(ProtocolError::new(ErrorKind::Auth, err)),
     }
+    Err(ProtocolError::new(ErrorKind::AuthRejected, anyhow!("Authentication failed for {}", target.name)))
 }
 
 fn jump_targets(target: &Target, hosts: &[SshConfigHost], fallback_user: &str) -> Result<Vec<Target>, ProtocolError> {

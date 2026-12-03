@@ -115,7 +115,8 @@ async fn declining_the_jump_hosts_key_cancels_without_touching_the_target() {
 async fn a_wrong_jump_password_is_rejected_and_names_the_jump_host() {
     let target = SshServer::start(Options::default()).await;
     let jump = SshServer::start(jump_server()).await;
-    let mut prompter = testing::answers(vec![Some(Answer::Confirmed), Some(Answer::Password("nope".to_string()))]);
+    let wrong = || Some(Answer::Password("nope".to_string()));
+    let mut prompter = testing::answers(vec![Some(Answer::Confirmed), wrong(), wrong(), wrong()]);
 
     let error = connect(&target_through(&target, &jump_to(&jump)), &mut prompter, &target.connect_options())
         .await

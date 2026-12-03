@@ -14,6 +14,7 @@ use tokio::{
 };
 
 const FORWARDING: Options = Options {
+    keys_only: false,
     hide_scp: false,
     refuse_exec: false,
     refuse_shell: false,
@@ -23,6 +24,7 @@ const FORWARDING: Options = Options {
 };
 
 const NO_FORWARDING: Options = Options {
+    keys_only: false,
     hide_scp: false,
     refuse_exec: false,
     refuse_shell: false,
