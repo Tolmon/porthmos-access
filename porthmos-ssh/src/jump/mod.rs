@@ -34,6 +34,14 @@ pub(crate) fn effective_jump<'a>(target: &'a Target, hosts: &'a [SshConfigHost])
     matching_alias(target, hosts).and_then(|alias| alias.proxy_jump.as_deref())
 }
 
+pub fn jump_hops(name: &str, host: &str, port: u16, declared: Option<&str>, hosts: &[SshConfigHost]) -> Vec<String> {
+    let options = declared.map(|jump| ("proxy_jump".to_string(), jump.to_string())).into_iter().collect();
+    let (name, host) = (name.to_string(), host.to_string());
+    let target = Target { name, host, port, username: String::new(), password: None, options };
+    let spec = effective_jump(&target, hosts).unwrap_or_default();
+    spec.split(',').map(str::trim).filter(|hop| !hop.is_empty()).map(str::to_string).collect()
+}
+
 pub(crate) fn parse_port(text: &str) -> Result<u16, String> {
     match text.parse::<u16>() {
         Ok(0) | Err(_) => Err(format!("\"{text}\" is not a valid port")),

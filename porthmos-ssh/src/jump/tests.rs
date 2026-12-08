@@ -209,3 +209,12 @@ fn an_alias_without_a_host_name_matches_by_its_own_name_and_the_default_port() {
 
     assert_eq!(effective_jump(&target, &[bare]), Some("outer"));
 }
+
+#[test]
+fn the_hops_of_a_connection_are_listed_in_order() {
+    let hops = jump_hops("db", "db.internal", 22, Some("bastion, ops@inner:2200"), &[]);
+
+    assert_eq!(hops, ["bastion", "ops@inner:2200"]);
+    assert!(jump_hops("db", "db.internal", 22, Some("none"), &[]).is_empty());
+    assert!(jump_hops("db", "db.internal", 22, None, &[]).is_empty());
+}
