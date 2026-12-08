@@ -1,14 +1,15 @@
 use std::{
+    future::Future,
     io,
     pin::Pin,
     sync::Arc,
-    task::{Context, Poll},
+    task::{Context, Poll, ready},
 };
 
 use anyhow::anyhow;
 use porthmos_vfs::{CommandOutput, CommandRunner, CommandStream, ErrorKind, ProtocolError, StreamEnd, async_trait};
 use tokio::{
-    io::{AsyncRead, AsyncReadExt, DuplexStream, ReadBuf},
+    io::{AsyncRead, AsyncReadExt, AsyncWrite, DuplexStream, ReadBuf},
     sync::oneshot,
     task::JoinHandle,
 };
@@ -17,6 +18,7 @@ use crate::{Session, open_exec};
 
 const MAX_OUTPUT_BYTES: u64 = 4 * 1024 * 1024;
 const MAX_STREAM_STDERR_BYTES: usize = 4 * 1024;
+const SINK_BUFFER: usize = 64 * 1024;
 
 pub struct SshRunner {
     session: Arc<Session>,
@@ -58,8 +60,84 @@ impl Drop for StreamReader {
     }
 }
 
+struct SinkWriter {
+    input: DuplexStream,
+    ended: oneshot::Receiver<Result<(), String>>,
+    outcome: Option<Result<(), String>>,
+}
+
+impl SinkWriter {
+    fn poll_outcome(&mut self, cx: &mut Context<'_>) -> Poll<Result<(), String>> {
+        if let Some(outcome) = &self.outcome {
+            return Poll::Ready(outcome.clone());
+        }
+        Pin::new(&mut self.ended).poll(cx).map(|ended| {
+            let outcome = ended.unwrap_or_else(|_| Err("the connection ended before the data was stored".to_string()));
+            self.outcome = Some(outcome.clone());
+            outcome
+        })
+    }
+}
+
+impl AsyncWrite for SinkWriter {
+    fn poll_write(mut self: Pin<&mut Self>, cx: &mut Context<'_>, data: &[u8]) -> Poll<io::Result<usize>> {
+        match ready!(Pin::new(&mut self.input).poll_write(cx, data)) {
+            Err(broken) => match ready!(self.poll_outcome(cx)) {
+                Err(reason) => Poll::Ready(Err(io::Error::other(reason))),
+                Ok(()) => Poll::Ready(Err(broken)),
+            },
+            written => Poll::Ready(written),
+        }
+    }
+
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.input).poll_flush(cx)
+    }
+
+    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        ready!(Pin::new(&mut self.input).poll_shutdown(cx))?;
+        self.poll_outcome(cx).map(|outcome| outcome.map_err(io::Error::other))
+    }
+}
+
+fn first_line(stderr: &[u8], status: Option<u32>) -> String {
+    let text = String::from_utf8_lossy(stderr);
+    let line = text.lines().map(str::trim).find(|line| !line.is_empty()).map(str::to_string);
+    line.unwrap_or_else(|| match status {
+        Some(status) => format!("the command failed (exit {status})"),
+        None => "the server did not run the command".to_string(),
+    })
+}
+
 #[async_trait]
 impl CommandRunner for SshRunner {
+    async fn open_sink(&self, command: &str) -> Result<Box<dyn AsyncWrite + Send + Unpin>, ProtocolError> {
+        let channel = open_exec(&self.session, command).await?;
+        let (input, mut far) = tokio::io::duplex(SINK_BUFFER);
+        let (ended_tx, ended) = oneshot::channel();
+        tokio::spawn(async move {
+            let mut buffer = vec![0; SINK_BUFFER];
+            loop {
+                match far.read(&mut buffer).await {
+                    Ok(0) | Err(_) => break,
+                    Ok(read) => {
+                        if channel.input.send(&buffer[..read]).await.is_err() {
+                            break;
+                        }
+                    }
+                }
+            }
+            drop(far);
+            let _ = channel.input.close().await;
+            let finished = channel.finish().await;
+            let _ = ended_tx.send(match finished.status {
+                Some(0) => Ok(()),
+                status => Err(first_line(&finished.stderr, status)),
+            });
+        });
+        Ok(Box::new(SinkWriter { input, ended, outcome: None }))
+    }
+
     async fn run_with_input(&self, command: &str, input: &[u8]) -> Result<CommandOutput, ProtocolError> {
         let mut channel = open_exec(&self.session, command).await?;
         if !input.is_empty() {

@@ -1,7 +1,10 @@
 use std::{sync::Arc, time::Duration};
 
 use porthmos_vfs::CommandRunner;
-use tokio::{io::AsyncReadExt, time::timeout};
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    time::timeout,
+};
 
 use super::SshRunner;
 use crate::testing::SshServer;
@@ -166,4 +169,21 @@ async fn a_finished_run_with_input_sends_no_signal() {
     tokio::time::sleep(Duration::from_millis(200)).await;
 
     assert!(server.received_signals().is_empty());
+}
+
+#[tokio::test]
+async fn a_sink_stores_what_is_written_and_reports_a_failed_command() {
+    let server = SshServer::start(Default::default()).await;
+    let runner = runner(&server).await;
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("stored").to_string_lossy().replace('\\', "/");
+
+    let mut sink = runner.open_sink(&format!("cat > '{file}'")).await.unwrap();
+    sink.write_all(&[7u8; 200_000]).await.unwrap();
+    sink.shutdown().await.unwrap();
+
+    assert_eq!(std::fs::read(dir.path().join("stored")).unwrap(), [7u8; 200_000]);
+    let mut refused = runner.open_sink("sh -c 'echo no room >&2; exit 1'").await.unwrap();
+    let _ = refused.write_all(b"x").await;
+    assert_eq!(refused.shutdown().await.unwrap_err().to_string(), "no room");
 }
