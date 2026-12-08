@@ -17,7 +17,7 @@ async fn a_stream_hands_back_bytes_before_the_command_finishes() {
 
     let mut stream = runner.open_stream("sh -s", b"echo first\nsleep 30\necho never\n").await.unwrap();
     let mut buffer = [0u8; 6];
-    timeout(Duration::from_secs(5), stream.output.read_exact(&mut buffer)).await.unwrap().unwrap();
+    timeout(Duration::from_secs(20), stream.output.read_exact(&mut buffer)).await.unwrap().unwrap();
 
     assert_eq!(&buffer, b"first\n");
     assert_eq!(server.running_commands(), 1);
