@@ -14,7 +14,7 @@ use tokio::{
     task::JoinHandle,
 };
 
-use crate::{Session, open_exec};
+use crate::{ExecChannel, Session, open_exec};
 
 const MAX_OUTPUT_BYTES: u64 = 4 * 1024 * 1024;
 const MAX_STREAM_STDERR_BYTES: usize = 4 * 1024;
@@ -34,7 +34,7 @@ fn failed(reason: impl std::fmt::Display) -> ProtocolError {
     ProtocolError::new(ErrorKind::Other, anyhow!("{reason}"))
 }
 
-struct StreamReader {
+pub(crate) struct StreamReader {
     output: DuplexStream,
     task: JoinHandle<()>,
     reached_end: bool,
@@ -60,7 +60,7 @@ impl Drop for StreamReader {
     }
 }
 
-struct SinkWriter {
+pub(crate) struct SinkWriter {
     input: DuplexStream,
     ended: oneshot::Receiver<Result<(), String>>,
     outcome: Option<Result<(), String>>,
@@ -100,7 +100,7 @@ impl AsyncWrite for SinkWriter {
     }
 }
 
-fn first_line(stderr: &[u8], status: Option<u32>) -> String {
+pub(crate) fn first_line(stderr: &[u8], status: Option<u32>) -> String {
     let text = String::from_utf8_lossy(stderr);
     let line = text.lines().map(str::trim).find(|line| !line.is_empty()).map(str::to_string);
     line.unwrap_or_else(|| match status {
@@ -109,33 +109,52 @@ fn first_line(stderr: &[u8], status: Option<u32>) -> String {
     })
 }
 
-#[async_trait]
-impl CommandRunner for SshRunner {
-    async fn open_sink(&self, command: &str) -> Result<Box<dyn AsyncWrite + Send + Unpin>, ProtocolError> {
-        let channel = open_exec(&self.session, command).await?;
-        let (input, mut far) = tokio::io::duplex(SINK_BUFFER);
-        let (ended_tx, ended) = oneshot::channel();
-        tokio::spawn(async move {
-            let mut buffer = vec![0; SINK_BUFFER];
-            loop {
-                match far.read(&mut buffer).await {
-                    Ok(0) | Err(_) => break,
-                    Ok(read) => {
-                        if channel.input.send(&buffer[..read]).await.is_err() {
-                            break;
-                        }
+/// Pumps what is written into the channel; the writer's shutdown reports whether the command succeeded.
+pub(crate) fn start_sink(channel: ExecChannel) -> SinkWriter {
+    let (input, mut far) = tokio::io::duplex(SINK_BUFFER);
+    let (ended_tx, ended) = oneshot::channel();
+    tokio::spawn(async move {
+        let mut buffer = vec![0; SINK_BUFFER];
+        loop {
+            match far.read(&mut buffer).await {
+                Ok(0) | Err(_) => break,
+                Ok(read) => {
+                    if channel.input.send(&buffer[..read]).await.is_err() {
+                        break;
                     }
                 }
             }
-            drop(far);
-            let _ = channel.input.close().await;
-            let finished = channel.finish().await;
-            let _ = ended_tx.send(match finished.status {
-                Some(0) => Ok(()),
-                status => Err(first_line(&finished.stderr, status)),
-            });
+        }
+        drop(far);
+        let _ = channel.input.close().await;
+        let finished = channel.finish().await;
+        let _ = ended_tx.send(match finished.status {
+            Some(0) => Ok(()),
+            status => Err(first_line(&finished.stderr, status)),
         });
-        Ok(Box::new(SinkWriter { input, ended, outcome: None }))
+    });
+    SinkWriter { input, ended, outcome: None }
+}
+
+/// Hands back the command's output as it arrives; `end` builds what the end receiver yields.
+pub(crate) fn start_stream<E: Send + 'static>(
+    mut channel: ExecChannel, end: fn(Option<u32>, Vec<u8>) -> E,
+) -> (StreamReader, oneshot::Receiver<E>) {
+    channel.input.terminate_when_abandoned();
+    let output = std::mem::replace(&mut channel.output, tokio::io::duplex(1).1);
+    let (ended_tx, ended) = oneshot::channel();
+    let task = tokio::spawn(async move {
+        let mut finished = channel.finish().await;
+        finished.stderr.truncate(MAX_STREAM_STDERR_BYTES);
+        let _ = ended_tx.send(end(finished.status, finished.stderr));
+    });
+    (StreamReader { output, task, reached_end: false }, ended)
+}
+
+#[async_trait]
+impl CommandRunner for SshRunner {
+    async fn open_sink(&self, command: &str) -> Result<Box<dyn AsyncWrite + Send + Unpin>, ProtocolError> {
+        Ok(Box::new(start_sink(open_exec(&self.session, command).await?)))
     }
 
     async fn run_with_input(&self, command: &str, input: &[u8]) -> Result<CommandOutput, ProtocolError> {
@@ -156,20 +175,13 @@ impl CommandRunner for SshRunner {
         Ok(CommandOutput { stdout, stderr: finished.stderr, status: Some(status) })
     }
     async fn open_stream(&self, command: &str, input: &[u8]) -> Result<CommandStream, ProtocolError> {
-        let mut channel = open_exec(&self.session, command).await?;
+        let channel = open_exec(&self.session, command).await?;
         if !input.is_empty() {
             channel.input.send(input).await.map_err(failed)?;
         }
         channel.input.close().await.map_err(failed)?;
-        channel.input.terminate_when_abandoned();
-        let output = std::mem::replace(&mut channel.output, tokio::io::duplex(1).1);
-        let (ended_tx, ended) = oneshot::channel();
-        let task = tokio::spawn(async move {
-            let mut finished = channel.finish().await;
-            finished.stderr.truncate(MAX_STREAM_STDERR_BYTES);
-            let _ = ended_tx.send(StreamEnd { status: finished.status, stderr: finished.stderr });
-        });
-        Ok(CommandStream { output: Box::new(StreamReader { output, task, reached_end: false }), ended })
+        let (output, ended) = start_stream(channel, |status, stderr| StreamEnd { status, stderr });
+        Ok(CommandStream { output: Box::new(output), ended })
     }
 }
 
