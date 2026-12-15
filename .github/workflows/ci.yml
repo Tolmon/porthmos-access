@@ -33,7 +33,7 @@ jobs:
             echo "porthmos-ssh must depend on porthmos-vfs and the shared exec crates only"
             exit 1
           fi
-          if cargo tree --workspace -e normal | grep -qE 'porthmos-(core|gui|ui|broker|term|agent|provider|common|lfs|tls)|iced'; then
+          if cargo tree --workspace -e normal | sed 's/ (.*//' | grep -qE 'porthmos-(core|gui|ui|broker|term|agent|provider|common|lfs|tls)|iced'; then
             echo "the access layer must not depend on a consumer or a UI crate"
             exit 1
           fi
