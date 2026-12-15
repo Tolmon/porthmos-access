@@ -1,0 +1,47 @@
+name: CI
+
+on:
+  push:
+    branches: [main, development]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo fmt --check
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - run: cargo test --workspace
+      - name: Dependency boundaries
+        run: |
+          # keys depends on no Porthmos crate; tunnel on vfs only; ssh on vfs only; none on a consumer or a UI crate
+          if [ "$(cargo tree -p porthmos-keys -e normal | grep -oE 'porthmos-[a-z0-9]+' | sort -u)" != "porthmos-keys" ]; then
+            echo "porthmos-keys must not depend on other Porthmos crates"
+            exit 1
+          fi
+          for crate in porthmos-ssh porthmos-tunnel; do
+            if [ "$(cargo tree -p "$crate" -e normal | grep -oE 'porthmos-[a-z0-9]+' | sort -u | grep -vxE "$crate|porthmos-vfs")" != "" ]; then
+              echo "$crate must depend on porthmos-vfs only"
+              exit 1
+            fi
+          done
+          if cargo tree --workspace -e normal | grep -qE 'porthmos-(core|gui|ui|broker|term|agent|provider|common|lfs|tls)|iced'; then
+            echo "the access layer must not depend on a consumer or a UI crate"
+            exit 1
+          fi
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - run: cargo test --workspace --no-fail-fast

@@ -1,0 +1,20 @@
+[workspace]
+resolver = "3"
+members = ["porthmos-*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+repository = "https://github.com/Tolmon/porthmos-access"
+
+[workspace.dependencies]
+anyhow = "1.0.104"
+async-trait = "0.1"
+libc = "0.2"
+russh = "0.63.3"
+tempfile = "3.27.0"
+tokio = { version = "1.53.1", features = ["rt-multi-thread", "macros", "fs", "io-util", "time", "sync"] }
+tracing = "0.1.44"
+zeroize = "1.8"
+porthmos-vfs = { git = "https://github.com/Tolmon/porthmos-vfs", tag = "v0.1.0" }
