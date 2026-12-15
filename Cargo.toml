@@ -18,3 +18,5 @@ tokio = { version = "1.53.1", features = ["rt-multi-thread", "macros", "fs", "io
 tracing = "0.1.44"
 zeroize = "1.8"
 porthmos-vfs = { git = "https://github.com/Tolmon/porthmos-vfs", tag = "v0.1.0" }
+porthmos-error = { git = "https://github.com/Tolmon/porthmos-common", tag = "v0.4.0" }
+porthmos-exec = { git = "https://github.com/Tolmon/porthmos-common", tag = "v0.4.0" }

@@ -11,6 +11,7 @@ mod runner;
 pub mod shell;
 mod shell_channel;
 pub mod ssh_config;
+mod ssh_exec;
 #[cfg(feature = "testing")]
 pub mod testing;
 mod version;
@@ -23,6 +24,7 @@ pub use jump::jump_hops;
 pub use porthmos_vfs::shell_quote;
 pub use runner::SshRunner;
 pub use shell_channel::{ShellChannel, ShellInput, ShellSize, open_command_stream, open_shell, open_shell_stream};
+pub use ssh_exec::SshExec;
 
 pub const PROXY_FIELD: porthmos_vfs::OptionField = porthmos_vfs::OptionField {
     key: "proxy",
