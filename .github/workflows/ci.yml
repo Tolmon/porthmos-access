@@ -20,12 +20,12 @@ jobs:
       - name: Dependency boundaries
         run: |
           # keys depends on no Porthmos crate; tunnel on vfs only; ssh on vfs only; none on a consumer or a UI crate
-          if [ "$(cargo tree -p porthmos-keys -e normal | grep -oE 'porthmos-[a-z0-9]+' | sort -u)" != "porthmos-keys" ]; then
+          if [ "$(cargo tree -p porthmos-keys -e normal | grep -oE 'porthmos-[a-z0-9]+ v' | sed 's/ v$//' | sort -u)" != "porthmos-keys" ]; then
             echo "porthmos-keys must not depend on other Porthmos crates"
             exit 1
           fi
           for crate in porthmos-ssh porthmos-tunnel; do
-            if [ "$(cargo tree -p "$crate" -e normal | grep -oE 'porthmos-[a-z0-9]+' | sort -u | grep -vxE "$crate|porthmos-vfs")" != "" ]; then
+            if [ "$(cargo tree -p "$crate" -e normal | grep -oE 'porthmos-[a-z0-9]+ v' | sed 's/ v$//' | sort -u | grep -vxE "$crate|porthmos-vfs")" != "" ]; then
               echo "$crate must depend on porthmos-vfs only"
               exit 1
             fi
