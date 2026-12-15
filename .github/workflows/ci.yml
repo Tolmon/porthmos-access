@@ -19,17 +19,20 @@ jobs:
       - run: cargo test --workspace
       - name: Dependency boundaries
         run: |
-          # keys depends on no Porthmos crate; tunnel on vfs only; ssh on vfs only; none on a consumer or a UI crate
+          # keys depends on no Porthmos crate; tunnel on vfs only; ssh on vfs plus the shared exec crates; none on a consumer or a UI crate
           if [ "$(cargo tree -p porthmos-keys -e normal | grep -oE 'porthmos-[a-z0-9]+ v' | sed 's/ v$//' | sort -u)" != "porthmos-keys" ]; then
             echo "porthmos-keys must not depend on other Porthmos crates"
             exit 1
           fi
-          for crate in porthmos-ssh porthmos-tunnel; do
-            if [ "$(cargo tree -p "$crate" -e normal | grep -oE 'porthmos-[a-z0-9]+ v' | sed 's/ v$//' | sort -u | grep -vxE "$crate|porthmos-vfs")" != "" ]; then
-              echo "$crate must depend on porthmos-vfs only"
-              exit 1
-            fi
-          done
+          if [ "$(cargo tree -p porthmos-tunnel -e normal | grep -oE 'porthmos-[a-z0-9]+ v' | sed 's/ v$//' | sort -u | grep -vxE "porthmos-tunnel|porthmos-vfs")" != "" ]; then
+            echo "porthmos-tunnel must depend on porthmos-vfs only"
+            exit 1
+          fi
+          # ssh implements Exec, so it also takes the shared exec boundary and what that needs (error, ops)
+          if [ "$(cargo tree -p porthmos-ssh -e normal | grep -oE 'porthmos-[a-z0-9]+ v' | sed 's/ v$//' | sort -u | grep -vxE "porthmos-ssh|porthmos-vfs|porthmos-exec|porthmos-error|porthmos-ops")" != "" ]; then
+            echo "porthmos-ssh must depend on porthmos-vfs and the shared exec crates only"
+            exit 1
+          fi
           if cargo tree --workspace -e normal | grep -qE 'porthmos-(core|gui|ui|broker|term|agent|provider|common|lfs|tls)|iced'; then
             echo "the access layer must not depend on a consumer or a UI crate"
             exit 1
